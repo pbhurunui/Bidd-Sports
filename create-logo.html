@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Create PNG Logo</title>
+</head>
+<body>
+    <canvas id="canvas" width="512" height="512"></canvas>
+    <br>
+    <button onclick="downloadPNG()">Download PNG</button>
+    <br>
+    <img id="preview" style="max-width: 128px;">
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        
+        // Create a beautiful logo
+        function createLogo() {
+            // Clear canvas
+            ctx.clearRect(0, 0, 512, 512);
+            
+            // Create gradient
+            const gradient = ctx.createLinearGradient(0, 0, 512, 512);
+            gradient.addColorStop(0, '#0066cc');
+            gradient.addColorStop(1, '#ffd700');
+            
+            // Background circle
+            ctx.beginPath();
+            ctx.arc(256, 256, 240, 0, 2 * Math.PI);
+            ctx.fillStyle = gradient;
+            ctx.fill();
+            ctx.strokeStyle = '#004499';
+            ctx.lineWidth = 8;
+            ctx.stroke();
+            
+            // Running track
+            ctx.beginPath();
+            ctx.ellipse(256, 256, 180, 80, 0, 0, 2 * Math.PI);
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)';
+            ctx.lineWidth = 12;
+            ctx.stroke();
+            
+            ctx.beginPath();
+            ctx.ellipse(256, 256, 140, 60, 0, 0, 2 * Math.PI);
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
+            ctx.lineWidth = 8;
+            ctx.stroke();
+            
+            // Letter B
+            ctx.font = 'bold 192px Arial, sans-serif';
+            ctx.fillStyle = '#ffffff';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('B', 256, 256);
+            
+            // Small trophy
+            ctx.fillStyle = '#ffd700';
+            ctx.beginPath();
+            ctx.moveTo(200, 100);
+            ctx.lineTo(220, 80);
+            ctx.lineTo(240, 100);
+            ctx.lineTo(220, 120);
+            ctx.closePath();
+            ctx.fill();
+            
+            ctx.fillRect(216, 120, 8, 32);
+            
+            // Small medal
+            ctx.beginPath();
+            ctx.arc(312, 100, 24, 0, 2 * Math.PI);
+            ctx.fillStyle = '#ffd700';
+            ctx.fill();
+            
+            ctx.fillStyle = '#0066cc';
+            ctx.fillRect(304, 124, 16, 40);
+            
+            return canvas.toDataURL('image/png');
+        }
+        
+        function downloadPNG() {
+            const dataURL = createLogo();
+            const preview = document.getElementById('preview');
+            preview.src = dataURL;
+            
+            const link = document.createElement('a');
+            link.download = 'bidd-sports.png';
+            link.href = dataURL;
+            link.click();
+        }
+        
+        // Create logo on load
+        createLogo();
+        document.getElementById('preview').src = canvas.toDataURL('image/png');
+    </script>
+</body>
+</html>

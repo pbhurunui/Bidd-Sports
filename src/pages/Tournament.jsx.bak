@@ -1,0 +1,784 @@
+import React, { useState } from 'react'
+import Papa from 'papaparse'
+import { normalizeSchoolYear } from '../utils/normalize'
+import { getTournamentTypes, createDefaultEvents, getTemplateEvents } from '../utils/tournamentTemplates'
+import { Link } from 'react-router-dom'
+
+export default function Tournament() {
+  const [name, setName] = useState('')
+  const [created, setCreated] = useState(null)
+  const [date, setDate] = useState('')
+  const [selectedType, setSelectedType] = useState('athletics')
+  const [showGroupSetup, setShowGroupSetup] = useState(false)
+  const [selectedGroups, setSelectedGroups] = useState([])
+  const [customGroupName, setCustomGroupName] = useState('')
+  const [customGroupMin, setCustomGroupMin] = useState('')
+  const [customGroupMax, setCustomGroupMax] = useState('')
+  const [customGroupYear, setCustomGroupYear] = useState('')
+  const [showGroupModal, setShowGroupModal] = useState(false)
+  const [pendingTournament, setPendingTournament] = useState(null)
+  const [selectedEvents, setSelectedEvents] = useState([])
+  const [customEventName, setCustomEventName] = useState('')
+  const [showEventSelection, setShowEventSelection] = useState(false)
+  const [showCSVImport, setShowCSVImport] = useState(false)
+  const [csvAthletes, setCSVAthletes] = useState([])
+  const [referenceDate, setReferenceDate] = useState('')
+
+  const [tournamentsState, setTournamentsState] = useState(() => JSON.parse(localStorage.getItem('tournaments') || '[]'))
+  const [editStates, setEditStates] = useState({})
+
+  // Predefined age group templates
+  const ageGroupTemplates = {
+    primary: [
+      { name: 'Year 1', type: 'year', year: 1 },
+      { name: 'Year 2', type: 'year', year: 2 },
+      { name: 'Year 3', type: 'year', year: 3 },
+      { name: 'Year 4', type: 'year', year: 4 },
+      { name: 'Year 5', type: 'year', year: 5 },
+      { name: 'Year 6', type: 'year', year: 6 },
+      { name: 'Year 7', type: 'year', year: 7 },
+      { name: 'Year 8', type: 'year', year: 8 },
+    ],
+    secondary: [
+      { name: 'Year 9', type: 'year', year: 9 },
+      { name: 'Year 10', type: 'year', year: 10 },
+      { name: 'Year 11', type: 'year', year: 11 },
+      { name: 'Year 12', type: 'year', year: 12 },
+      { name: 'Year 13', type: 'year', year: 13 },
+    ],
+    ageRanges: [
+      { name: 'U12', type: 'age', min: 0, max: 12 },
+      { name: 'U14', type: 'age', min: 0, max: 14 },
+      { name: 'U16', type: 'age', min: 0, max: 16 },
+      { name: 'U18', type: 'age', min: 0, max: 18 },
+    ]
+  }
+
+  React.useEffect(()=>{
+    function onUpdated(e) {
+      setTournamentsState(JSON.parse(localStorage.getItem('tournaments') || '[]'))
+    }
+    window.addEventListener('tournament:updated', onUpdated)
+    window.addEventListener('storage', onUpdated)
+    return ()=>{ window.removeEventListener('tournament:updated', onUpdated); window.removeEventListener('storage', onUpdated) }
+  },[])
+
+  function startEditing(t) {
+    setEditStates(prev => ({ ...prev, [t.id]: { editing: true, name: t.name, date: t.date || '' } }))
+  }
+
+  function cancelEditing(tournamentId) {
+    setEditStates(prev => {
+      const copy = { ...prev }
+      delete copy[tournamentId]
+      return copy
+    })
+  }
+
+  function saveEditing(tournamentId) {
+    const st = editStates[tournamentId]
+    if (!st) return
+    saveTournament(tournamentId, { name: (st.name||'').trim(), date: st.date || '' })
+    cancelEditing(tournamentId)
+  }
+
+  function handleSubmit(e) {
+    e.preventDefault()
+    if (!name.trim()) return
+    // Show group selection modal instead of creating immediately
+    setPendingTournament({
+      name: name.trim(),
+      type: selectedType,
+      date: (date || '')
+    })
+    setShowGroupModal(true)
+  }
+
+  function finalizeTournament() {
+    if (!pendingTournament) return
+    // Move to event selection
+    setShowGroupModal(false)
+    setShowEventSelection(true)
+    // Initialize with all template events selected
+    const templateEvents = getTemplateEvents(pendingTournament.type)
+    setSelectedEvents(templateEvents)
+  }
+
+  function finalizeEvents() {
+    if (!pendingTournament) return
+    // Move to CSV import
+    setShowEventSelection(false)
+    setShowCSVImport(true)
+    setCSVAthletes([])
+  }
+
+  function finalizeTournamentWithAthletes() {
+    if (!pendingTournament) return
+    
+    // Create tournament with reference date if provided
+    const saved = { 
+      id: Date.now(), 
+      name: pendingTournament.name, 
+      type: pendingTournament.type,
+      createdAt: new Date().toISOString(), 
+      date: referenceDate || pendingTournament.date
+    }
+    const existing = JSON.parse(localStorage.getItem('tournaments') || '[]')
+    existing.unshift(saved)
+    localStorage.setItem('tournaments', JSON.stringify(existing))
+    
+    // Create events from selected events
+    const eventsToSave = selectedEvents.map((eventName, index) => ({
+      id: Date.now() + index,
+      title: eventName,
+      createdAt: new Date().toISOString(),
+      groupId: null
+    }))
+    if (eventsToSave.length > 0) {
+      localStorage.setItem(`events:${saved.id}`, JSON.stringify(eventsToSave))
+    }
+    
+    // Save selected/custom groups if any
+    if (selectedGroups.length > 0) {
+      localStorage.setItem(`agegroups:${saved.id}`, JSON.stringify(selectedGroups))
+    }
+
+    // Save athletes if any were imported
+    if (csvAthletes.length > 0) {
+      // Update athlete IDs with correct tournament ID
+      const athletesWithCorrectIds = csvAthletes.map((a, idx) => ({
+        ...a,
+        id: `${saved.id}:${Date.now()}:${idx}`
+      }))
+      localStorage.setItem(`athletes:${saved.id}`, JSON.stringify(athletesWithCorrectIds))
+    }
+    
+    setCreated(saved)
+    setName('')
+    setDate('')
+    setReferenceDate('')
+    setSelectedType('athletics')
+    setShowGroupModal(false)
+    setShowEventSelection(false)
+    setShowCSVImport(false)
+    setSelectedGroups([])
+    setSelectedEvents([])
+    setCSVAthletes([])
+    setPendingTournament(null)
+    setCustomEventName('')
+  }
+
+  function addCustomGroup() {
+    if (customGroupName.trim() === '') return
+    
+    let newGroup
+    if (customGroupMin !== '' && customGroupMax !== '') {
+      // Age range group
+      newGroup = {
+        id: Date.now(),
+        name: customGroupName.trim(),
+        type: 'age',
+        min: Math.min(Number(customGroupMin), Number(customGroupMax)),
+        max: Math.max(Number(customGroupMin), Number(customGroupMax))
+      }
+    } else if (customGroupYear !== '') {
+      // Year group
+      newGroup = {
+        id: Date.now(),
+        name: customGroupName.trim(),
+        type: 'year',
+        year: Number(customGroupYear)
+      }
+    } else {
+      return alert('Please fill in either age range (min/max) or year level')
+    }
+    
+    setSelectedGroups([...selectedGroups, newGroup])
+    setCustomGroupName('')
+    setCustomGroupMin('')
+    setCustomGroupMax('')
+    setCustomGroupYear('')
+  }
+
+  function removeSelectedGroup(groupId) {
+    setSelectedGroups(selectedGroups.filter(g => g.id !== groupId))
+  }
+
+  function selectTemplateGroup(group) {
+    // Check if already selected
+    if (selectedGroups.find(g => g.name === group.name && g.type === group.type)) {
+      removeSelectedGroup(selectedGroups.find(g => g.name === group.name && g.type === group.type).id)
+    } else {
+      setSelectedGroups([...selectedGroups, { id: Date.now() + Math.random(), ...group }])
+    }
+  }
+
+  function toggleEvent(eventName) {
+    if (selectedEvents.includes(eventName)) {
+      setSelectedEvents(selectedEvents.filter(e => e !== eventName))
+    } else {
+      setSelectedEvents([...selectedEvents, eventName])
+    }
+  }
+
+  function addCustomEvent() {
+    if (customEventName.trim() === '') return
+    if (!selectedEvents.includes(customEventName.trim())) {
+      setSelectedEvents([...selectedEvents, customEventName.trim()])
+    }
+    setCustomEventName('')
+  }
+
+  function handleCSVUploadForCreation(file) {
+    if (!file) return
+    Papa.parse(file, {
+      header: true,
+      skipEmptyLines: true,
+      complete: (results) => {
+        let rows = results.data
+        if (rows && rows.length > 0) rows = rows.slice(0, -1)
+        
+        let imported = 0
+        let skipped = 0
+        const normalized = []
+        
+        rows.forEach((r, idx) => {
+          const map = {}
+          Object.keys(r || {}).forEach((k) => {
+            const clean = (k || '').replace(/^\uFEFF/, '').trim().toLowerCase()
+            map[clean] = r[k]
+          })
+
+          const firstname = (map['firstname'] || map['first name'] || map['given name'] || '')
+          const surname = (map['surname'] || map['last name'] || map['lastname'] || '')
+          const nameFromSingle = (map['name'] || map['full name'] || map['fullname'] || '')
+          const gender = (map['gender'] || map['sex'] || '')
+          const dob = (map['dob'] || map['date of birth'] || map['birthdate'] || '')
+          const house = (map['house'] || map['team'] || '')
+          const formVal = (
+            map['school year level'] || map['schoolyearlevel'] || map['school_year_level'] || map['form'] || map['class'] || map['year'] || map['school year'] || map['schoolyear'] || map['year level'] || map['yearlevel'] || map['year_level'] || ''
+          )
+          const pointsRaw = (map['points'] || map['score'] || '')
+
+          const fullName = ((firstname || '').toString().trim() || '') + (surname ? ` ${surname.toString().trim()}` : '')
+          const finalName = fullName.trim() || (nameFromSingle || '').toString().trim()
+          if (!finalName) {
+            skipped += 1
+            return
+          }
+
+          const points = Number((pointsRaw || '').toString().trim()) || 0
+          const normalizedYear = normalizeSchoolYear(formVal)
+          const athlete = {
+            id: `temp:${Date.now()}:${idx}`,
+            name: finalName,
+            firstname: (firstname || '').toString().trim(),
+            surname: (surname || '').toString().trim(),
+            gender: (gender || '').toString().trim(),
+            dob: (dob || '').toString().trim(),
+            house: (house || '').toString().trim(),
+            form: (formVal || '').toString().trim(),
+            schoolYearNormalized: normalizedYear,
+            points
+          }
+          normalized.push(athlete)
+          imported += 1
+        })
+
+        setCSVAthletes(prev => [...normalized, ...prev])
+        alert(`Imported ${imported} athletes. Skipped ${skipped} invalid rows.`)
+      },
+      error: (err) => {
+        console.error(err)
+        alert('Failed to parse CSV')
+      }
+    })
+  }
+
+  const tournaments = tournamentsState
+
+  function saveTournament(tournamentId, updates) {
+    const all = JSON.parse(localStorage.getItem('tournaments') || '[]')
+    const next = all.map(t => t.id === tournamentId ? { ...t, ...updates } : t)
+    localStorage.setItem('tournaments', JSON.stringify(next))
+    try { window.dispatchEvent(new CustomEvent('tournament:updated', { detail: { tournamentId } })) } catch(e){}
+  }
+
+  function deleteTournament(tournamentId) {
+    if (!confirm('Delete tournament and all its data? This cannot be undone.')) return
+    // remove tournament record
+    const all = JSON.parse(localStorage.getItem('tournaments') || '[]')
+    const remaining = all.filter(t => t.id !== tournamentId)
+    localStorage.setItem('tournaments', JSON.stringify(remaining))
+    // remove related keys: athletes, events, agegroups, eventresults
+    try {
+      localStorage.removeItem(`athletes:${tournamentId}`)
+      localStorage.removeItem(`events:${tournamentId}`)
+      localStorage.removeItem(`agegroups:${tournamentId}`)
+      // eventresults may be multiple keys starting with eventresults:<tournamentId>:
+      Object.keys(localStorage).forEach(k => {
+        if (k.startsWith(`eventresults:${tournamentId}:`)) localStorage.removeItem(k)
+      })
+    } catch(e) {}
+    try { window.dispatchEvent(new CustomEvent('tournament:updated', { detail: { tournamentId } })) } catch(e){}
+  }
+
+  function handleCSVUpload(file, tournamentId) {
+    if (!file) return
+    Papa.parse(file, {
+      header: true,
+      skipEmptyLines: true,
+      complete: (results) => {
+  let rows = results.data
+  // Ignore the last row of the CSV (some exports include a totals/blank row)
+  if (rows && rows.length > 0) rows = rows.slice(0, -1)
+        // Normalize headers: trim, remove BOM, lowercase
+        let imported = 0
+        let skipped = 0
+        const normalized = []
+        rows.forEach((r, idx) => {
+          const map = {}
+          Object.keys(r || {}).forEach((k) => {
+            const clean = (k || '').replace(/^\uFEFF/, '').trim().toLowerCase()
+            map[clean] = r[k]
+          })
+
+          // Accept common alternate header names
+          // Support separate firstname / surname columns
+          const firstname = (map['firstname'] || map['first name'] || map['given name'] || '')
+          const surname = (map['surname'] || map['last name'] || map['lastname'] || '')
+          const nameFromSingle = (map['name'] || map['full name'] || map['fullname'] || '')
+          const gender = (map['gender'] || map['sex'] || '')
+          const dob = (map['dob'] || map['date of birth'] || map['birthdate'] || '')
+          const house = (map['house'] || map['team'] || '')
+          // Capture School Year Level column (case-insensitive). Some CSVs may use variants
+          // Accept many possible header names for school/year level coming from different CSV exports
+          const formVal = (
+            map['school year level'] || map['schoolyearlevel'] || map['school_year_level'] || map['form'] || map['class'] || map['year'] || map['school year'] || map['schoolyear'] || map['year level'] || map['yearlevel'] || map['year_level'] || ''
+          )
+          const pointsRaw = (map['points'] || map['score'] || '')
+
+          // Build full name: prefer firstname+surname, else single name column
+          const fullName = ((firstname || '').toString().trim() || '') + (surname ? ` ${surname.toString().trim()}` : '')
+          const finalName = fullName.trim() || (nameFromSingle || '').toString().trim()
+          if (!finalName) {
+            skipped += 1
+            return
+          }
+
+          const points = Number((pointsRaw || '').toString().trim()) || 0
+          const normalizedYear = normalizeSchoolYear(formVal)
+          const athlete = {
+            id: `${tournamentId}:${Date.now()}:${idx}`,
+            name: finalName,
+            firstname: (firstname || '').toString().trim(),
+            surname: (surname || '').toString().trim(),
+            gender: (gender || '').toString().trim(),
+            dob: (dob || '').toString().trim(),
+            house: (house || '').toString().trim(),
+            form: (formVal || '').toString().trim(),
+            schoolYearNormalized: normalizedYear,
+            points
+          }
+          normalized.push(athlete)
+          imported += 1
+        })
+
+        const key = `athletes:${tournamentId}`
+        const existing = JSON.parse(localStorage.getItem(key) || '[]')
+        const merged = [...normalized, ...existing]
+        localStorage.setItem(key, JSON.stringify(merged))
+        alert(`Imported ${imported} athletes. Skipped ${skipped} invalid rows.`)
+      },
+      error: (err) => {
+        console.error(err)
+        alert('Failed to parse CSV')
+      }
+    })
+  }
+
+  function updateTournamentDate(tournamentId, value) {
+    const all = JSON.parse(localStorage.getItem('tournaments') || '[]')
+    const next = all.map(t => t.id === tournamentId ? { ...t, date: value } : t)
+    localStorage.setItem('tournaments', JSON.stringify(next))
+    // notify other pages
+    try { window.dispatchEvent(new CustomEvent('tournament:updated', { detail: { tournamentId } })) } catch(e){}
+  }
+
+  return (
+    <div className="tournament-page">
+      <h2>Create Tournament</h2>
+      <form onSubmit={handleSubmit} className="tourney-form">
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Tournament name" />
+        <select value={selectedType} onChange={(e) => setSelectedType(e.target.value)}>
+          {getTournamentTypes().map(type => (
+            <option key={type.value} value={type.value}>{type.label}</option>
+          ))}
+        </select>
+        <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+        <button type="submit">Create</button>
+      </form>
+
+      {showGroupModal && (
+        <div style={{position:'fixed',top:0,left:0,right:0,bottom:0,backgroundColor:'rgba(0,0,0,0.5)',display:'flex',alignItems:'center',justifyContent:'center',zIndex:1000}}>
+          <div style={{backgroundColor:'white',borderRadius:8,padding:24,maxWidth:600,maxHeight:'80vh',overflow:'auto',width:'90%'}}>
+            <h3>Select Age Groups (Optional)</h3>
+            <p style={{fontSize:14,color:'#666'}}>Choose from common groups or add custom ones. You can also skip this and add groups later.</p>
+
+            {/* Template groups */}
+            <div style={{marginTop:16}}>
+              <h4>Common Primary Years (Y1-Y8)</h4>
+              <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(120px,1fr))',gap:8}}>
+                {ageGroupTemplates.primary.map(g => (
+                  <button
+                    key={g.name}
+                    onClick={() => selectTemplateGroup(g)}
+                    style={{
+                      padding:8,
+                      borderRadius:4,
+                      border: selectedGroups.find(sg => sg.name === g.name) ? '2px solid #2563eb' : '1px solid #ccc',
+                      backgroundColor: selectedGroups.find(sg => sg.name === g.name) ? '#eff6ff' : 'white',
+                      cursor:'pointer',
+                      fontSize:12,
+                      color: '#000',
+                      fontWeight: '500'
+                    }}
+                  >
+                    {g.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div style={{marginTop:12}}>
+              <h4>Common Secondary Years (Y9-Y13)</h4>
+              <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(120px,1fr))',gap:8}}>
+                {ageGroupTemplates.secondary.map(g => (
+                  <button
+                    key={g.name}
+                    onClick={() => selectTemplateGroup(g)}
+                    style={{
+                      padding:8,
+                      borderRadius:4,
+                      border: selectedGroups.find(sg => sg.name === g.name) ? '2px solid #2563eb' : '1px solid #ccc',
+                      backgroundColor: selectedGroups.find(sg => sg.name === g.name) ? '#eff6ff' : 'white',
+                      cursor:'pointer',
+                      fontSize:12,
+                      color: '#000',
+                      fontWeight: '500'
+                    }}
+                  >
+                    {g.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div style={{marginTop:12}}>
+              <h4>Age Ranges (U12-U18)</h4>
+              <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(120px,1fr))',gap:8}}>
+                {ageGroupTemplates.ageRanges.map(g => (
+                  <button
+                    key={g.name}
+                    onClick={() => selectTemplateGroup(g)}
+                    style={{
+                      padding:8,
+                      borderRadius:4,
+                      border: selectedGroups.find(sg => sg.name === g.name) ? '2px solid #2563eb' : '1px solid #ccc',
+                      backgroundColor: selectedGroups.find(sg => sg.name === g.name) ? '#eff6ff' : 'white',
+                      cursor:'pointer',
+                      fontSize:12,
+                      color: '#000',
+                      fontWeight: '500'
+                    }}
+                  >
+                    {g.name}
+                  </button>
+                ))}
+              </div>
+            </div>            {/* Custom group add */}
+            <div style={{marginTop:20,borderTop:'1px solid #e5e7eb',paddingTop:16}}>
+              <h4>Add Custom Group</h4>
+              <div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'flex-end'}}>
+                <input
+                  placeholder="Group name (e.g., 'Masters', 'Juniors')"
+                  value={customGroupName}
+                  onChange={(e) => setCustomGroupName(e.target.value)}
+                  style={{flex:1,minWidth:150}}
+                />
+                <div style={{display:'flex',gap:4}}>
+                  <input
+                    placeholder="Min age"
+                    type="number"
+                    value={customGroupMin}
+                    onChange={(e) => setCustomGroupMin(e.target.value)}
+                    style={{width:80}}
+                  />
+                  <span>-</span>
+                  <input
+                    placeholder="Max age"
+                    type="number"
+                    value={customGroupMax}
+                    onChange={(e) => setCustomGroupMax(e.target.value)}
+                    style={{width:80}}
+                  />
+                </div>
+                <span style={{fontSize:12,color:'#999'}}>OR</span>
+                <input
+                  placeholder="Year level"
+                  type="number"
+                  value={customGroupYear}
+                  onChange={(e) => setCustomGroupYear(e.target.value)}
+                  style={{width:80}}
+                />
+                <button onClick={addCustomGroup} style={{cursor:'pointer'}}>Add</button>
+              </div>
+            </div>
+
+            {/* Selected groups list */}
+            {selectedGroups.length > 0 && (
+              <div style={{marginTop:16,borderTop:'1px solid #e5e7eb',paddingTop:12}}>
+                <h4>Selected Groups ({selectedGroups.length})</h4>
+                <ul style={{listStyle:'none',padding:0,margin:0}}>
+                  {selectedGroups.map(g => (
+                    <li key={g.id} style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:6,backgroundColor:'#f3f4f6',marginBottom:4,borderRadius:4}}>
+                      <span style={{fontSize:12}}>
+                        {g.name} {g.type === 'age' ? `(${g.min}-${g.max} years)` : `(Year ${g.year})`}
+                      </span>
+                      <button onClick={() => removeSelectedGroup(g.id)} style={{cursor:'pointer',padding:4,color:'red',fontSize:12,border:'none',backgroundColor:'transparent'}}>Remove</button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {/* Action buttons */}
+            <div style={{marginTop:20,display:'flex',gap:8,justifyContent:'flex-end'}}>
+              <button onClick={() => {setShowGroupModal(false); setPendingTournament(null); setSelectedGroups([])}} style={{cursor:'pointer'}}>Cancel</button>
+              <button onClick={finalizeTournament} style={{cursor:'pointer',backgroundColor:'#2563eb',color:'white',border:'none',borderRadius:4,padding:'8px 16px'}}>Next: Select Events</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showEventSelection && (
+        <div style={{position:'fixed',top:0,left:0,right:0,bottom:0,backgroundColor:'rgba(0,0,0,0.5)',display:'flex',alignItems:'center',justifyContent:'center',zIndex:1000}}>
+          <div style={{backgroundColor:'white',borderRadius:8,padding:24,maxWidth:700,maxHeight:'80vh',overflow:'auto',width:'90%'}}>
+            <h3>Select Events (Optional)</h3>
+            <p style={{fontSize:14,color:'#666'}}>Choose events to include in the tournament. All events from the template are selected by default.</p>
+
+            {/* Template events */}
+            <div style={{marginTop:16}}>
+              <h4>Available Events</h4>
+              <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(140px,1fr))',gap:8}}>
+                {getTemplateEvents(pendingTournament?.type).map(event => (
+                  <button
+                    key={event}
+                    onClick={() => toggleEvent(event)}
+                    style={{
+                      padding:10,
+                      borderRadius:4,
+                      border: selectedEvents.includes(event) ? '2px solid #2563eb' : '1px solid #ccc',
+                      backgroundColor: selectedEvents.includes(event) ? '#eff6ff' : 'white',
+                      cursor:'pointer',
+                      fontSize:12,
+                      color: '#000',
+                      fontWeight: '500',
+                      textAlign: 'center'
+                    }}
+                  >
+                    {event}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Custom event add */}
+            <div style={{marginTop:20,borderTop:'1px solid #e5e7eb',paddingTop:16}}>
+              <h4>Add Custom Event</h4>
+              <div style={{display:'flex',gap:8}}>
+                <input
+                  placeholder="Event name (e.g., 'Mixed Relay')"
+                  value={customEventName}
+                  onChange={(e) => setCustomEventName(e.target.value)}
+                  style={{flex:1}}
+                />
+                <button onClick={addCustomEvent} style={{cursor:'pointer',padding:'8px 16px'}}>Add</button>
+              </div>
+            </div>
+
+            {/* Selected events list */}
+            {selectedEvents.length > 0 && (
+              <div style={{marginTop:16,borderTop:'1px solid #e5e7eb',paddingTop:12}}>
+                <h4>Selected Events ({selectedEvents.length})</h4>
+                <div style={{display:'flex',flexWrap:'wrap',gap:6}}>
+                  {selectedEvents.map(event => (
+                    <span
+                      key={event}
+                      style={{
+                        backgroundColor:'#e0e7ff',
+                        color:'#2563eb',
+                        padding:'4px 8px',
+                        borderRadius:12,
+                        fontSize:12,
+                        fontWeight:'500',
+                        display:'flex',
+                        alignItems:'center',
+                        gap:4
+                      }}
+                    >
+                      {event}
+                      <button
+                        onClick={() => toggleEvent(event)}
+                        style={{
+                          backgroundColor:'transparent',
+                          border:'none',
+                          cursor:'pointer',
+                          color:'#2563eb',
+                          fontSize:14,
+                          padding:0,
+                          display:'flex',
+                          alignItems:'center'
+                        }}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Action buttons */}
+            <div style={{marginTop:20,display:'flex',gap:8,justifyContent:'flex-end'}}>
+              <button onClick={() => {setShowEventSelection(false); setShowGroupModal(true)}} style={{cursor:'pointer'}}>Back</button>
+              <button onClick={() => {setShowEventSelection(false); setPendingTournament(null); setSelectedGroups([]); setSelectedEvents([])}} style={{cursor:'pointer'}}>Cancel</button>
+              <button onClick={finalizeEvents} style={{cursor:'pointer',backgroundColor:'#2563eb',color:'white',border:'none',borderRadius:4,padding:'8px 16px'}}>Next: Import Athletes</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showCSVImport && (
+        <div style={{position:'fixed',top:0,left:0,right:0,bottom:0,backgroundColor:'rgba(0,0,0,0.5)',display:'flex',alignItems:'center',justifyContent:'center',zIndex:1000}}>
+          <div style={{backgroundColor:'white',borderRadius:8,padding:24,maxWidth:600,maxHeight:'80vh',overflow:'auto',width:'90%'}}>
+            <h3>Import Athletes & Set Reference Date (Optional)</h3>
+            <p style={{fontSize:14,color:'#666'}}>Upload one or more CSV files with athlete data. You can also skip this and add athletes manually later.</p>
+
+            {/* Reference date */}
+            <div style={{marginTop:16,marginBottom:16}}>
+              <label style={{display:'block',fontSize:14,fontWeight:'500',marginBottom:6}}>
+                Reference Date (for age calculations):
+              </label>
+              <input 
+                type="date" 
+                value={referenceDate} 
+                onChange={(e) => setReferenceDate(e.target.value)}
+                style={{width:'100%',padding:'8px',border:'1px solid #ccc',borderRadius:4}}
+              />
+              <div style={{fontSize:12,color:'#999',marginTop:4}}>Used to calculate athlete ages from their date of birth</div>
+            </div>
+
+            {/* CSV upload */}
+            <div style={{marginTop:20}}>
+              <h4>Upload CSV Files</h4>
+              <div style={{border:'2px dashed #ccc',borderRadius:8,padding:20,textAlign:'center',backgroundColor:'#f9fafb'}}>
+                <label style={{cursor:'pointer',display:'block'}}>
+                  <div style={{fontSize:14,fontWeight:'500',marginBottom:8}}>Choose CSV file (can upload multiple)</div>
+                  <input 
+                    type="file" 
+                    accept="text/csv" 
+                    onChange={(e) => handleCSVUploadForCreation(e.target.files && e.target.files[0])}
+                    style={{cursor:'pointer'}}
+                  />
+                  <div style={{fontSize:12,color:'#999',marginTop:8}}>Supported columns: Name, First Name, Last Name, Gender, DOB, House, School Year Level, Points</div>
+                </label>
+              </div>
+            </div>
+
+            {csvAthletes.length > 0 && (
+              <div style={{marginTop:16,borderTop:'1px solid #e5e7eb',paddingTop:12}}>
+                <h4>Imported Athletes ({csvAthletes.length})</h4>
+                <div style={{maxHeight:200,overflow:'auto',fontSize:12}}>
+                  <ul style={{listStyle:'none',padding:0,margin:0}}>
+                    {csvAthletes.map(a => (
+                      <li key={a.id} style={{padding:4,borderBottom:'1px solid #f3f4f6'}}>
+                        {a.name} {a.form && `(${a.form})`}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            )}
+
+            {/* Action buttons */}
+            <div style={{marginTop:20,display:'flex',gap:8,justifyContent:'flex-end'}}>
+              <button onClick={() => {setShowCSVImport(false); setShowEventSelection(true)}} style={{cursor:'pointer'}}>Back</button>
+              <button onClick={() => {setShowCSVImport(false); setPendingTournament(null); setSelectedGroups([]); setSelectedEvents([]); setCSVAthletes([]); setReferenceDate('')}} style={{cursor:'pointer'}}>Cancel</button>
+              <button onClick={finalizeTournamentWithAthletes} style={{cursor:'pointer',backgroundColor:'#2563eb',color:'white',border:'none',borderRadius:4,padding:'8px 16px'}}>Create Tournament</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {created && (
+        <div className="toast">Created tournament "{created.name}"</div>
+      )}
+
+      <section className="existing">
+        <h3>Existing tournaments</h3>
+        <ul>
+          {tournaments.map((t) => {
+            const es = editStates[t.id]
+            const editing = es && es.editing
+            return (
+              <li key={t.id}>
+                <div style={{display:'flex',alignItems:'center',gap:12}}>
+                  {editing ? (
+                    <>
+                      <input value={es.name} onChange={(e)=>setEditStates(prev=>({...prev,[t.id]:{...prev[t.id],name:e.target.value}}))} />
+                      <input type="date" value={es.date} onChange={(e)=>setEditStates(prev=>({...prev,[t.id]:{...prev[t.id],date:e.target.value}}))} />
+                      <button onClick={()=>saveEditing(t.id)}>Save</button>
+                      <button onClick={()=>cancelEditing(t.id)}>Cancel</button>
+                      <button onClick={()=>deleteTournament(t.id)} style={{color:'red'}}>Delete</button>
+                    </>
+                  ) : (
+                    <>
+                      <div>
+                        <strong>{t.name}</strong>
+                        <span style={{marginLeft:8, fontSize:12, color:'#666'}}>({t.type || 'custom'})</span>
+                        <div style={{fontSize:12, color:'#999'}}>{new Date(t.createdAt).toLocaleString()}</div>
+                      </div>
+                      <div>
+                        <label>
+                          Reference date:
+                          <input type="date" value={t.date || ''} onChange={(e) => updateTournamentDate(t.id, e.target.value)} />
+                        </label>
+                      </div>
+                      <div>
+                        <Link to={`/tournament/${t.id}/athletes`}><button>View Athletes</button></Link>
+                      </div>
+                      <div>
+                        <Link to={`/tournament/${t.id}/house-points`}><button>House Points</button></Link>
+                      </div>
+                      <div>
+                        <Link to={`/tournament/${t.id}/events`}><button>Events</button></Link>
+                      </div>
+                      <div>
+                        <Link to={`/tournament/${t.id}/age-groups`}><button>Groups</button></Link>
+                      </div>
+                      <div>
+                        <button onClick={()=>startEditing(t)}>Edit</button>
+                        <button onClick={()=>deleteTournament(t.id)} style={{color:'red',marginLeft:8}}>Delete</button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+      </section>
+    </div>
+  )
+}
